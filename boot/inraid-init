@@ -1,0 +1,68 @@
+#!/bin/busybox sh
+# Inraid initrd init — runs as PID 1 from the cpio initrd (bzroot clone).
+# Finds the USB flash (FAT partition holding /config), mounts the rootfs,
+# and switch_roots into the Inraid system.
+
+/bin/busybox --install -s /sbin 2>/dev/null
+
+mount -t proc none /proc
+mount -t sysfs none /sys
+mount -t devtmpfs none /dev
+
+echo "Inraid initrd: locating flash device..."
+# The flash is the FAT volume with our config/ directory; scan for it.
+FLASH=""
+for dev in /dev/sd?1 /dev/sd?2 /dev/nvme?n1p1 /dev/nvme?n1p2; do
+    [ -b "$dev" ] || continue
+    mkdir -p /tmp/flash
+    if /sbin/busybox mount -t vfat -o ro "$dev" /tmp/flash 2>/dev/null; then
+        if [ -d /tmp/flash/config ]; then
+            FLASH=$dev
+            break
+        fi
+        /sbin/busybox umount /tmp/flash
+    fi
+done
+
+if [ -z "$FLASH" ]; then
+    echo "Inraid: no flash with /config found; dropping to shell"
+    exec /bin/sh
+fi
+
+echo "Inraid: flash is $FLASH"
+mkdir -p /boot
+mount -t vfat "$FLASH" /boot
+
+# Rootfs: look for rootfs.ext4 on the flash (loop-mounted), else a second
+# FAT/ext partition.
+ROOTFS=""
+for cand in /boot/rootfs.ext4 /boot/rootfs.img /dev/sd?2 /dev/nvme?n1p2; do
+    [ -e "$cand" ] || continue
+    mkdir -p /newroot
+    if [ "${cand#/}" != "$cand" ] && [ -f "$cand" ]; then
+        # Image file on the flash: loop-mount it.
+        /sbin/busybox mount -o loop "$cand" /newroot 2>/dev/null && { ROOTFS=$cand; break; }
+    elif /sbin/busybox mount "$cand" /newroot 2>/dev/null; then
+        ROOTFS=$cand
+        break
+    fi
+done
+
+if [ -z "$ROOTFS" ]; then
+    echo "Inraid: no rootfs found; dropping to shell"
+    exec /bin/sh
+fi
+
+# Bring the network up (DHCP on the first wired NIC) so the web UI is
+# reachable as soon as inraidd starts.
+for nic in $(ls /sys/class/net 2>/dev/null | grep -v lo); do
+    /sbin/busybox udhcpc -i "$nic" -q >/dev/null 2>&1 &
+done
+
+# Pivot into the real system.
+mkdir -p /newroot/tmp
+mount -t tmpfs none /newroot/tmp
+mount --move /dev /newroot/dev
+mount --move /proc /newroot/proc
+mount --move /sys /newroot/sys
+exec switch_root /newroot /sbin/inraid-init

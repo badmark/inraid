@@ -1,0 +1,17 @@
+# Build artifacts
+build/
+internal/web/dist/
+web/dist/
+web/node_modules/
+web/.npm-cache/
+
+# Local caches
+.gocache/
+.gopath/
+
+# Live-capture data and smoke dirs
+.capture/
+.smoke/
+
+# Vendor installers
+*.AppImage
