@@ -33,7 +33,7 @@ if [ -z "${PLG_BASE_URL:-}" ]; then
       PLG_BASE_URL="https://github.com/${repo%.git}/releases/download/v$VERSION"
       ;;
     https://github.com/*)
-      PLG_BASE_URL="${remote%/}/releases/download/v$VERSION"
+      PLG_BASE_URL="${remote%.git}/releases/download/v$VERSION"
       ;;
     *)
       PLG_BASE_URL="https://github.com/OWNER/inraid/releases/download/v$VERSION"
