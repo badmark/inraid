@@ -1,0 +1,95 @@
+<?xml version='1.0' standalone='yes'?>
+
+<!DOCTYPE PLUGIN [
+<!ENTITY name      "inraid">
+<!ENTITY author    "Inraid Project">
+<!ENTITY version   "@VERSION@">
+<!ENTITY md5       "@MD5@">
+<!ENTITY launch    "Settings/Inraid">
+<!ENTITY pluginURL "@BASE_URL@/inraid.plg">
+<!ENTITY pkgURL    "@BASE_URL@/inraid-&version;-x86_64-1.txz">
+<!ENTITY plgPATH   "/boot/config/plugins/&name;">
+<!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
+]>
+
+<PLUGIN name="&name;"
+       author="&author;"
+       version="&version;"
+       min="6.11"
+       launch="&launch;"
+       pluginURL="&pluginURL;">
+
+<ICON>&emhttp;/icon.png</ICON>
+
+<CHANGES>
+### &version;
+- Initial Unraid plugin release.
+- Installs the inraidd daemon (Unraid-clone array/shares/docker engine plus its
+  own web GUI) to /usr/local/bin/inraidd.
+- The Inraid web GUI is served on port 8082 (Unraid's emhttp keeps 80/443);
+  a Settings menu page embeds it.
+- Autostart via /etc/rc.d/rc.inraid, started by the plugin on every boot.
+- Optional overrides: /boot/config/plugins/inraid/inraid.conf
+  (INRAID_ADDR, INRAID_CONFIG).
+</CHANGES>
+
+<!--
+  Pre-install: on the GUI update path, skip everything when the registered
+  version is already current. At boot time (rc.local -> plugin install) there
+  is no /var/log/plugins symlink yet, so the package always (re)installs.
+-->
+<FILE Run="/bin/bash">
+<INLINE>
+if [ -L /var/log/plugins/inraid.plg ]; then
+  current=$(/usr/local/sbin/plugin version "$(readlink /var/log/plugins/inraid.plg)" 2>/dev/null | tr -d '[:space:]')
+  if [ -n "$current" ] &amp;&amp; [ "$current" = "&version;" ]; then
+    echo "inraid &version; is already installed."
+    exit 0
+  fi
+fi
+mkdir -p &plgPATH;
+</INLINE>
+</FILE>
+
+<!--
+  The package. Kept on the flash; Unraid re-runs `plugin install` for every
+  .plg in /boot/config/plugins at each boot (via rc.local), so upgradepkg
+  reinstalls the txz into the RAM rootfs and the plugin survives reboots.
+-->
+<FILE Name="/boot/config/plugins/inraid/inraid-&version;-x86_64-1.txz" Run="upgradepkg --install-new --reinstall">
+<URL>&pkgURL;</URL>
+<MD5>&md5;</MD5>
+</FILE>
+
+<!--
+  Post-install (install time and every boot): materialize the rc.d service
+  and start the daemon. FILE elements run in order, so upgradepkg above has
+  already placed /etc/rc.d/rc.inraid by the time this runs.
+-->
+<FILE Run="/bin/bash">
+<INLINE>
+if [ ! -x /etc/rc.d/rc.inraid ]; then
+  echo "inraid: /etc/rc.d/rc.inraid missing - package did not install?" &gt;&amp;2
+  exit 1
+fi
+/etc/rc.d/rc.inraid start
+</INLINE>
+</FILE>
+
+<!-- Remove: stop the daemon, purge the package and all plugin data. -->
+<FILE Run="/bin/bash" Method="remove">
+<INLINE>
+[ -x /etc/rc.d/rc.inraid ] &amp;&amp; /etc/rc.d/rc.inraid stop
+removepkg &plgPATH;/inraid-&version;-x86_64-1.txz 2>/dev/null
+rm -f &plgPATH;/inraid-*.txz
+rm -rf &plgPATH;
+rm -rf &emhttp;
+echo ""
+echo "-----------------------------------------------------------"
+echo " inraid &version; has been removed."
+echo "-----------------------------------------------------------"
+echo ""
+</INLINE>
+</FILE>
+
+</PLUGIN>

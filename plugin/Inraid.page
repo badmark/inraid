@@ -1,0 +1,45 @@
+Menu="Settings"
+Icon="icon.png"
+Title="Inraid"
+---
+
+<style>
+  #inraid-wrap { margin: -10px; }
+  #inraid-bar {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 8px 14px; background: #1b2432; color: #e6edf3;
+    font-family: sans-serif; font-size: 14px;
+  }
+  #inraid-bar a { color: #7ab8ff; text-decoration: none; }
+  #inraid-frame {
+    display: block; border: 0; width: 100%;
+    height: calc(100vh - 130px); min-height: 480px; background: #10141c;
+  }
+  #inraid-note { color: #9aa7b4; font-size: 12px; padding: 6px 14px; font-family: sans-serif; }
+</style>
+
+<div id="inraid-wrap">
+  <div id="inraid-bar">
+    <span><strong>Inraid</strong> — Unraid-clone management daemon</span>
+    <span>daemon web GUI: <a id="inraid-link" href="#" target="_blank">open in new tab</a></span>
+  </div>
+  <iframe id="inraid-frame" src="about:blank"></iframe>
+  <div id="inraid-note">
+    If the frame stays blank, inraidd may not be running yet — check
+    <code>/var/log/inraidd.log</code> or run <code>/etc/rc.d/rc.inraid status</code>
+    on the server. Port is configurable via
+    <code>/boot/config/plugins/inraid/inraid.conf</code>.
+  </div>
+</div>
+
+<script>
+  // Embed the inraidd GUI served next to emhttp (default port 8082).
+  (function () {
+    var port = 8082;
+    var addr = location.protocol + '//' + location.hostname + ':' + port + '/';
+    var frame = document.getElementById('inraid-frame');
+    var link = document.getElementById('inraid-link');
+    frame.src = addr;
+    link.href = addr;
+  })();
+</script>

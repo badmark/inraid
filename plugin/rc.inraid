@@ -1,0 +1,70 @@
+#!/bin/sh
+#
+# /etc/rc.d/rc.inraid — Inraid management daemon (Unraid plugin).
+#
+# inraidd is the Unraid-clone daemon: parity array engine, user shares,
+# Docker, users, flash backup, and its own web GUI. Unraid's emhttp keeps
+# ports 80/443, so inraidd serves its GUI on :8082 by default.
+#
+# Persistent overrides (survive reboots, on the flash):
+#   /boot/config/plugins/inraid/inraid.conf
+#     INRAID_ADDR=":8082"          listen address
+#     INRAID_CONFIG="/boot/config" config directory (shared with Unraid)
+#
+# Usage: /etc/rc.d/rc.inraid {start|stop|restart|status}
+
+INRAIDD=/usr/local/bin/inraidd
+INRAID_ADDR=":8082"
+INRAID_CONFIG="/boot/config"
+INRAID_LOG=/var/log/inraidd.log
+INRAID_CONF=/boot/config/plugins/inraid/inraid.conf
+
+[ -f "$INRAID_CONF" ] && . "$INRAID_CONF"
+
+inraid_pid() {
+  ps ax -o pid=,comm= 2>/dev/null | awk '$2=="inraidd"{print $1; exit}'
+}
+
+case "$1" in
+start)
+  pid=$(inraid_pid)
+  if [ -n "$pid" ]; then
+    echo "inraidd already running (pid $pid)"
+  else
+    echo "Starting inraidd on $INRAID_ADDR (config: $INRAID_CONFIG) ..."
+    "$INRAIDD" -config "$INRAID_CONFIG" -addr "$INRAID_ADDR" >>"$INRAID_LOG" 2>&1 &
+  fi
+  ;;
+stop)
+  pid=$(inraid_pid)
+  if [ -n "$pid" ]; then
+    echo "Stopping inraidd (pid $pid) ..."
+    kill $pid
+    for i in 1 2 3 4 5; do
+      [ -n "$(inraid_pid)" ] || break
+      sleep 1
+    done
+    pid=$(inraid_pid)
+    [ -n "$pid" ] && kill -9 $pid
+  else
+    echo "inraidd is not running"
+  fi
+  ;;
+restart)
+  "$0" stop
+  sleep 1
+  "$0" start
+  ;;
+status)
+  pid=$(inraid_pid)
+  if [ -n "$pid" ]; then
+    echo "inraidd (pid $pid) is running — web GUI on $INRAID_ADDR"
+  else
+    echo "inraidd is not running"
+  fi
+  ;;
+*)
+  echo "usage: $0 {start|stop|restart|status}"
+  exit 1
+  ;;
+esac
