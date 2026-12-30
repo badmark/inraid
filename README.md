@@ -39,7 +39,31 @@ USB flash (/boot/config/*.cfg)
 - **`internal/docker`** — Docker Engine API client over the unix socket.
 - **`web/`** — Vue 3 + Vite SPA, embedded into the daemon binary.
 
+## Features
+
+- **Parity array** — slot 0 parity + up to 30 XFS data disks, mount/unmount,
+  format, single-disk rebuild, full-array check/sync with live progress,
+  spindown.
+- **True block-level parity** — userspace block XOR in 1 MiB chunks with
+  parallel workers; pull a data disk and the array still serves data
+  (reconstruct reads).
+- **User shares** — mergerfs-style FUSE union at `/mnt/user/<share>`:
+  merged reads, free-space-aware writes, Unraid's per-share `.cfg` layout.
+- **Samba + NFS** — share definitions generated into Unraid's own hook
+  files (`smb-extra.conf`, `exports.d`), so Unraid's services pick them up.
+- **Docker** — container lifecycle over the Engine API, `docker.cfg`
+  compatible.
+- **Users & flash** — `passwd`/`smbpasswd` management, flash backup/restore,
+  Unraid's exact `key="value"` config dialect.
+- **Web GUI** — Vue 3 SPA plus REST API, WebSocket event stream and web
+  terminal, all embedded in the single `inraidd` binary.
+- **Unraid plugin** — installs from the Unraid GUI like any other `.plg`
+  plugin and survives reboots; see below.
+
 ## Quick start
+
+Requirements: Go ≥ 1.27, Node/npm for the frontend (`make web`), root for
+the `rootfs`/`initrd` targets.
 
 ```sh
 make                 # build frontend + binaries
@@ -70,6 +94,37 @@ which starts docker/samba/nfs and `inraidd` on port 80.
 make install TARGET=root@10.4.0.135
 # Inraid runs on :8082 sharing Unraid's /boot/config.
 ```
+
+### Install as an Unraid plugin
+
+Inraid ships as a proper Unraid plugin (`.plg` + Slackware `.txz`), so it
+installs from the Unraid GUI like any other plugin and — like any other
+plugin — survives reboots:
+
+```sh
+make plg                                # -> build/inraid.plg + build/inraid-<ver>-x86_64-1.txz
+make plg-deploy TARGET=root@10.4.0.135 # or push straight onto a box, no server needed
+```
+
+What you get on the Unraid box:
+
+- **Settings → Plugins**: `inraid` appears in the plugin list (icon, version,
+  update checks via `pluginURL`), and **Settings → Inraid** opens a page that
+  embeds the Inraid web GUI.
+- **`/usr/local/bin/inraidd`** started by **`/etc/rc.d/rc.inraid`** on every
+  boot; the daemon serves its full GUI on **http://unraid-ip:8082** (Unraid's
+  emhttp keeps 80/443) and shares Unraid's `/boot/config`.
+- The package lives in `/boot/config/plugins/inraid/`; Unraid re-runs
+  `plugin install` for every `.plg` there at boot (`rc.local`), so the
+  rootfs-resident files come back on every reboot.
+- Tuning without rebuilding: `/boot/config/plugins/inraid/inraid.conf`
+  (`INRAID_ADDR`, `INRAID_CONFIG`); logs in `/var/log/inraidd.log`.
+- **Settings → Plugins → Remove** stops the daemon and purges everything.
+
+For public installs, host `inraid.plg` and the `.txz` at a stable URL and
+point `PLG_BASE_URL` at it (`make plg PLG_BASE_URL=https://github.com/you/inraid/releases/download/v1.0.0`);
+that same URL enables Unraid's plugin update checks. See
+[docs/plugin.md](docs/plugin.md) for the full layout and the boot-time flow.
 
 ## Unraid compatibility
 
