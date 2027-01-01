@@ -57,8 +57,10 @@ USB flash (/boot/config/*.cfg)
   Unraid's exact `key="value"` config dialect.
 - **Web GUI** — Vue 3 SPA plus REST API, WebSocket event stream and web
   terminal, all embedded in the single `inraidd` binary.
-- **Unraid plugin** — installs from the Unraid GUI like any other `.plg`
-  plugin and survives reboots; see below.
+- **Unraid plugin compatibility** — Inraid runs real Unraid `.plg` plugins:
+  DOCTYPE entity XML parsing, Unraid's exact FILE install/remove semantics,
+  the `/var/log/plugins` registry, and a boot-time sweep of
+  `/boot/config/plugins/*.plg` like Unraid's `rc.local`. See below.
 
 ## Quick start
 
@@ -95,11 +97,47 @@ make install TARGET=root@10.4.0.135
 # Inraid runs on :8082 sharing Unraid's /boot/config.
 ```
 
-### Install as an Unraid plugin
+### Unraid plugins
 
-Inraid ships as a proper Unraid plugin (`.plg` + Slackware `.txz`), so it
-installs from the Unraid GUI like any other plugin and — like any other
-plugin — survives reboots:
+Inraid's daemon (`inraidd`, the emhttpd clone) implements Unraid's plugin
+engine itself, so existing Unraid plugins work as-is:
+
+- **Parsing** — `.plg` files are XML with a DOCTYPE internal subset of custom
+  entities (`<!ENTITY name "...">`); inraidd expands them exactly like
+  Unraid's libxml/simplexml parser does, then reads `<PLUGIN>` attributes
+  (`name`, `author`, `version`, `min`, `launch`, `pluginURL`, …).
+- **Install semantics** — FILE elements are processed in order with Unraid's
+  rules: `Name` creates the file (parent dirs, hash verification of existing
+  files, `LOCAL` copy / `INLINE` write / `URL` download with MD5/SHA256
+  checks), `Mode` chmods, `Run` executes `sh -c "command name"` (anonymous
+  INLINE scripts run from `/tmp/inline.sh`), and a non-zero exit aborts the
+  install. `Method="remove"` elements run on uninstall.
+- **Registry** — successful installs are copied to
+  `/boot/config/plugins/<name>.plg` and registered with a
+  `/var/log/plugins/<name>.plg` symlink; failures move the `.plg` to
+  `/boot/config/plugins-error/`; removals go to `plugins-removed/`.
+- **Boot sweep** — like Unraid's `rc.local` (`plugin install
+  /boot/config/plugins/*.plg`), inraidd installs every unregistered `.plg`
+  in the plugins dir at startup. Since `/var/log/plugins` is tmpfs on
+  Unraid, this is what re-installs plugins (and their payload `.txz` files)
+  on every boot.
+- **emhttp URL space** — `/plugins/<name>/<file>` serves
+  `/usr/local/emhttp/plugins/<name>/`, stripping the `.page` metadata header,
+  so plugin settings pages render from the Inraid GUI.
+- **GUI/API** — the web UI's **Plugins** page lists installed plugins,
+  installs from a `.plg` URL, checks for updates via `pluginURL`, updates,
+  and removes; the same operations are REST endpoints
+  (`GET/POST /api/v1/plugins...`).
+
+Plugins that shell out to Slackware tools (`upgradepkg --install-new
+--reinstall …txz`, as most payload-carrying plugins do) work natively on
+Unraid and on the Inraid rootfs, which ships `upgradepkg`/`installpkg`/
+`removepkg` shims that extract `.txz` packages into `/`.
+
+### Install Inraid onto a running Unraid as a plugin
+
+For side-by-side use (Unraid keeps emhttp, Inraid runs on :8082 sharing
+`/boot/config`), Inraid also ships as a proper Unraid plugin:
 
 ```sh
 make plg                                # -> build/inraid.plg + build/inraid-<ver>-x86_64-1.txz
@@ -124,7 +162,8 @@ What you get on the Unraid box:
 For public installs, host `inraid.plg` and the `.txz` at a stable URL and
 point `PLG_BASE_URL` at it (`make plg PLG_BASE_URL=https://github.com/you/inraid/releases/download/v1.0.0`);
 that same URL enables Unraid's plugin update checks. See
-[docs/plugin.md](docs/plugin.md) for the full layout and the boot-time flow.
+[docs/plugin.md](docs/plugin.md) for the full plugin-engine layout and the
+boot-time flow.
 
 ## Unraid compatibility
 

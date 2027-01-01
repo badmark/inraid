@@ -23,6 +23,23 @@ func main() {
 	if err != nil {
 		log.Fatalf("inraidd: %v", err)
 	}
+	// The plugin registry (/var/log/plugins) is tmpfs on Unraid; allow
+	// overriding it for testing or unusual layouts.
+	if dir := os.Getenv("INRAID_PLUGIN_LOGDIR"); dir != "" {
+		srv.Plugins().LogDir = dir
+	}
+
+	// Unraid boot behavior (rc.local): install every plugin definition in
+	// /boot/config/plugins that is not already registered. /var/log/plugins
+	// is tmpfs on Unraid, so this re-installs plugins on every boot.
+	for _, res := range srv.Plugins().BootSweep() {
+		switch res.Action {
+		case "installed":
+			log.Printf("plugin: boot install: %s", res.File)
+		case "error":
+			log.Printf("plugin: boot install failed: %s: %s", res.File, res.Err)
+		}
+	}
 
 	if *startArray {
 		// Unraid behavior: disk.cfg startArray=yes means mount the array at boot.

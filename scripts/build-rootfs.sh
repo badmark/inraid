@@ -25,6 +25,46 @@ arch-chroot build/rootfs /sbin/apk add --no-cache $apk_packages || {
 if [ ! -x build/inraidd ]; then make inraidd; fi
 cp build/inraidd build/rootfs/sbin/inraidd
 
+# Slackware package tool shims. Unraid plugins commonly run
+# `upgradepkg --install-new --reinstall /path/to/pkg.txz` from their .plg
+# FILE Run elements; on the clone rootfs these shims extract the txz into /
+# and keep a minimal manifest in /var/log/packages, like Slackware's tools.
+mkdir -p build/rootfs/usr/local/sbin build/rootfs/var/log/packages
+cat > build/rootfs/usr/local/sbin/upgradepkg <<'EOF'
+#!/bin/sh
+# upgradepkg shim (inraid clone): extract .txz packages into /.
+for a in "$@"; do
+  case "$a" in -*) continue ;; esac
+  [ -f "$a" ] || continue
+  name=$(basename "$a" .txz)
+  tar -xJf "$a" -C / || exit 1
+  echo "$a" >> /var/log/packages/"$name"
+done
+exit 0
+EOF
+cat > build/rootfs/usr/local/sbin/installpkg <<'EOF'
+#!/bin/sh
+# installpkg shim (inraid clone): same as upgradepkg, flags ignored.
+for a in "$@"; do
+  case "$a" in -*) continue ;; esac
+  [ -f "$a" ] || continue
+  name=$(basename "$a" .txz)
+  tar -xJf "$a" -C / || exit 1
+  echo "$a" >> /var/log/packages/"$name"
+done
+exit 0
+EOF
+cat > build/rootfs/usr/local/sbin/removepkg <<'EOF'
+#!/bin/sh
+# removepkg shim (inraid clone): drops the package from the manifest.
+# File-level removal is best-effort: Unraid plugin packages own few paths.
+name="$1"
+[ -n "$name" ] || exit 1
+rm -f /var/log/packages/"$name"
+exit 0
+EOF
+chmod +x build/rootfs/usr/local/sbin/upgradepkg build/rootfs/usr/local/sbin/installpkg build/rootfs/usr/local/sbin/removepkg
+
 cat > build/rootfs/sbin/inraid-init <<'EOF'
 #!/bin/sh
 # Inraid system init: start services then the daemon.

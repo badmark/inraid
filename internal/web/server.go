@@ -28,6 +28,7 @@ import (
 	"inraid/internal/docker"
 	"inraid/internal/events"
 	"inraid/internal/flash"
+	"inraid/internal/plugins"
 	"inraid/internal/shares"
 	"inraid/internal/syslog"
 	"inraid/internal/users"
@@ -47,6 +48,7 @@ type Server struct {
 	sh      *shares.Manager
 	dk      *docker.Client
 	us      *users.Manager
+	plg     *plugins.Engine
 
 	mu       sync.RWMutex
 	sessions map[string]string // token -> username
@@ -85,6 +87,7 @@ func New(cfgDir string) (*Server, error) {
 		sh:       sh,
 		dk:       docker.New(),
 		us:       users.New(cfgDir),
+		plg:      plugins.New(cfgDir),
 		sessions: make(map[string]string),
 	}
 	// User shares resolve backends from live array state.
@@ -111,6 +114,9 @@ func (s *Server) MountShares() { s.sh.MountAll() }
 
 // Array exposes the array engine.
 func (s *Server) Array() *array.Array { return s.arr }
+
+// Plugins exposes the Unraid-compatible plugin engine.
+func (s *Server) Plugins() *plugins.Engine { return s.plg }
 
 // Run starts the stats sampler and serves HTTP on addr (":8082" default).
 func (s *Server) Run(addr string) error {
@@ -521,6 +527,86 @@ func (s *Server) routes() http.Handler {
 	// --- WebSocket ---
 	mux.HandleFunc("GET /api/v1/events", s.wsEvents)
 	mux.HandleFunc("GET /api/v1/terminal", s.wsTerminal)
+
+	// --- Plugins (Unraid-compatible engine) ---
+	mux.HandleFunc("GET /api/v1/plugins", s.auth(func(w http.ResponseWriter, r *http.Request) (any, error) {
+		list, err := s.plg.List()
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"plugins": list}, nil
+	}))
+	mux.HandleFunc("POST /api/v1/plugins/install", s.auth(func(w http.ResponseWriter, r *http.Request) (any, error) {
+		var req struct {
+			URL   string `json:"url"`
+			Path  string `json:"path"`
+			Force bool   `json:"force"`
+		}
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		src := req.URL
+		if src == "" {
+			src = req.Path
+		}
+		if src == "" {
+			return nil, fmt.Errorf("url or path required")
+		}
+		info, err := s.plg.Install(src, req.Force)
+		if err != nil {
+			return nil, err
+		}
+		s.hub.Publish("plugins.changed", map[string]string{"file": info.File})
+		return info, nil
+	}))
+	mux.HandleFunc("POST /api/v1/plugins/remove", s.auth(func(w http.ResponseWriter, r *http.Request) (any, error) {
+		var req struct {
+			File string `json:"file"`
+		}
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		if req.File == "" {
+			return nil, fmt.Errorf("file required")
+		}
+		if err := s.plg.Remove(req.File); err != nil {
+			return nil, err
+		}
+		s.hub.Publish("plugins.changed", map[string]string{"file": req.File})
+		return map[string]any{"ok": true}, nil
+	}))
+	mux.HandleFunc("POST /api/v1/plugins/check", s.auth(func(w http.ResponseWriter, r *http.Request) (any, error) {
+		var req struct {
+			File string `json:"file"`
+		}
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		latest, installed, err := s.plg.Check(req.File)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"file": req.File, "installed": installed, "latest": latest, "update": strings.Compare(latest, installed) > 0}, nil
+	}))
+	mux.HandleFunc("POST /api/v1/plugins/update", s.auth(func(w http.ResponseWriter, r *http.Request) (any, error) {
+		var req struct {
+			File string `json:"file"`
+		}
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		info, err := s.plg.Update(req.File)
+		if err != nil {
+			return nil, err
+		}
+		s.hub.Publish("plugins.changed", map[string]string{"file": info.File})
+		return info, nil
+	}))
+
+	// Plugin static files (emhttp-compatible): /plugins/<name>/<file> serves
+	// /usr/local/emhttp/plugins/<name>/<file>, stripping the .page metadata
+	// header so emhttp plugin pages render in the Inraid UI.
+	mux.HandleFunc("/plugins/", s.pluginStatic)
 
 	// --- SPA ---
 	mux.Handle("/", spaHandler())
@@ -967,6 +1053,83 @@ func int64ArrayToString(a [65]int8) string {
 }
 
 // --- SPA serving ---
+
+// emhttpPluginsDir is where Unraid's emhttp keeps plugin static files; the
+// clone serves the same URL space so .plg-installed plugin pages work.
+const emhttpPluginsDir = "/usr/local/emhttp/plugins"
+
+// pluginStatic serves /plugins/<name>/<file> from /usr/local/emhttp/plugins/<name>/.
+// emhttp .page files carry a metadata header (Menu=/Icon=/Title= lines up to a
+// "---" separator); the header is stripped so the page renders as plain HTML.
+func (s *Server) pluginStatic(w http.ResponseWriter, r *http.Request) {
+	p := strings.Trim(strings.TrimPrefix(r.URL.Path, "/"), "/")
+	p = strings.TrimPrefix(p, "plugins/")
+	if p == "" {
+		ents, err := os.ReadDir(emhttpPluginsDir)
+		if err != nil {
+			s.json(func(w http.ResponseWriter, r *http.Request) (any, error) {
+				return map[string]any{"plugins": []string{}}, nil
+			})(w, r)
+			return
+		}
+		var names []string
+		for _, e := range ents {
+			if e.IsDir() {
+				names = append(names, e.Name())
+			}
+		}
+		writeJSON(w, map[string]any{"plugins": names})
+		return
+	}
+	clean := filepath.Clean("/" + p)
+	if strings.Contains(clean, "..") {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	full := filepath.Join(emhttpPluginsDir, clean)
+	fi, err := os.Stat(full)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if fi.IsDir() {
+		for _, idx := range []string{"index.page", "index.html"} {
+			cand := filepath.Join(full, idx)
+			if _, err := os.Stat(cand); err == nil {
+				full = cand
+				fi, err = os.Stat(full)
+				if err != nil {
+					http.NotFound(w, r)
+					return
+				}
+				break
+			}
+		}
+	}
+	if strings.HasSuffix(full, ".page") {
+		b, err := os.ReadFile(full)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write(stripPageHeader(b))
+		return
+	}
+	http.ServeFile(w, r, full)
+}
+
+// stripPageHeader removes the emhttp .page metadata header: everything up to
+// and including the first line that is exactly "---".
+func stripPageHeader(b []byte) []byte {
+	lines := strings.Split(string(b), "\n")
+	for i, ln := range lines {
+		if strings.TrimSpace(ln) == "---" {
+			return []byte(strings.Join(lines[i+1:], "\n"))
+		}
+	}
+	return b
+}
 
 func spaHandler() http.Handler {
 	// Embedded dist is registered in embed.go.

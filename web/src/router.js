@@ -6,6 +6,7 @@ import Settings from './views/Settings.vue'
 import Shares from './views/Shares.vue'
 import Docker from './views/Docker.vue'
 import Users from './views/Users.vue'
+import Plugins from './views/Plugins.vue'
 import Logs from './views/Logs.vue'
 import Terminal from './views/Terminal.vue'
 
@@ -18,6 +19,7 @@ export const router = createRouter({
     { path: '/shares', name: 'shares', component: Shares },
     { path: '/docker', name: 'docker', component: Docker },
     { path: '/users', name: 'users', component: Users },
+    { path: '/plugins', name: 'plugins', component: Plugins },
     { path: '/logs', name: 'logs', component: Logs },
     { path: '/terminal', name: 'terminal', component: Terminal },
     { path: '/:pathMatch(.*)*', redirect: '/' },
